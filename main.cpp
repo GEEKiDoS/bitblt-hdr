@@ -37,7 +37,42 @@ namespace
 		float __gap[2];
 
 		float transform_matrix[3][4];
+
+		// x: tone map shoulder start (linear, SDR white = 1.0)
+		// y: tone map shoulder span (1.0 - knee)
+		// z: display MaxLuminance in nits
+		// w: display MaxFullFrameLuminance in nits
+		float tone_parameters[4];
 	} render_cb_data;
+
+	float compute_tone_map_knee(bool hdr_active, float sdr_white_level_nits, float max_luminance_nits, float max_full_frame_luminance_nits)
+	{
+		if (!hdr_active)
+			return 1.0f;
+
+		float sdr_white_nits = sdr_white_level_nits;
+		if (sdr_white_nits < 80.0f)
+			sdr_white_nits = 80.0f;
+
+		float peak_nits = max_luminance_nits;
+		if (max_full_frame_luminance_nits > peak_nits)
+			peak_nits = max_full_frame_luminance_nits;
+
+		if (peak_nits <= sdr_white_nits)
+			return 1.0f;
+
+		// Keep SDR white as close to 1.0 as practical, and reserve only a small
+		// shoulder for HDR highlights. More display headroom lowers the knee slightly.
+		const float headroom = peak_nits / sdr_white_nits - 1.0f;
+		float knee = 1.0f - 0.10f * (headroom / (headroom + 1.0f));
+
+		if (knee < 0.75f)
+			knee = 0.75f;
+		else if (knee > 0.99f)
+			knee = 0.99f;
+
+		return knee;
+	}
 
 	HINSTANCE self_instance;
 
@@ -363,9 +398,28 @@ namespace
 				   render_cb_data.transform_matrix[2][0], render_cb_data.transform_matrix[2][1], render_cb_data.transform_matrix[2][2]
 			);
 
-			render_cb_data.white_level = monitor->sdr_white_level();
-
 			auto screenshot = monitor->take_screenshot();
+
+			const bool hdr_active = monitor->hdr_on();
+			const float sdr_white_nits = monitor->sdr_white_level();
+			const float max_luminance_nits = monitor->max_luminance_nits();
+			const float max_full_frame_luminance_nits = monitor->max_full_frame_luminance_nits();
+			const float knee = compute_tone_map_knee(
+				hdr_active,
+				sdr_white_nits,
+				max_luminance_nits,
+				max_full_frame_luminance_nits
+			);
+
+			// FP16 desktop surfaces are linear. HDR surfaces are scene-referred
+			// (1.0 == 80 nits), so normalize by SDR white. Non-HDR FP16 surfaces
+			// are already display-referred, so keep a 1.0 scale (80 / 80).
+			render_cb_data.white_level = hdr_active ? sdr_white_nits : 80.0f;
+			render_cb_data.tone_parameters[0] = knee;
+			render_cb_data.tone_parameters[1] = 1.0f - knee;
+			render_cb_data.tone_parameters[2] = max_luminance_nits;
+			render_cb_data.tone_parameters[3] = max_full_frame_luminance_nits;
+
 			if (!render(screenshot, virtual_desktop_tex)) [[unlikely]]
 			{
 				auto name = monitor->name();

@@ -144,6 +144,16 @@ float monitor::sdr_white_level() const
 	return white_level.SDRWhiteLevel * 80.0f / 1000.0f;
 }
 
+float monitor::max_luminance_nits() const
+{
+	return desc_.MaxLuminance;
+}
+
+float monitor::max_full_frame_luminance_nits() const
+{
+	return desc_.MaxFullFrameLuminance;
+}
+
 com_ptr<ID3D11Texture2D> monitor::take_screenshot()
 {
 	if (!dup_) recreate_output_duplication();
